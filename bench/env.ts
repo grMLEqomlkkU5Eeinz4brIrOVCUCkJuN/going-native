@@ -9,6 +9,21 @@ import { cpus, totalmem, arch, platform, release as osRelease } from "node:os";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
+/** Data/unified cache size in bytes at `level`, read from sysfs, or null. */
+export function cacheBytes(level: number): number | null {
+	for (let i = 0; i < 12; i++) {
+		try {
+			const b = `/sys/devices/system/cpu/cpu0/cache/index${i}`;
+			if (Number(readFileSync(`${b}/level`, "utf8").trim()) !== level) continue;
+			if (readFileSync(`${b}/type`, "utf8").trim() === "Instruction") continue;
+			const s = readFileSync(`${b}/size`, "utf8").trim();
+			return s.endsWith("K") ? Number(s.slice(0, -1)) * 1024 :
+				s.endsWith("M") ? Number(s.slice(0, -1)) * 1024 * 1024 : Number(s);
+		} catch { /* no cache at this index */ }
+	}
+	return null;
+}
+
 export interface BenchEnv {
 	date: string;
 	node: string;

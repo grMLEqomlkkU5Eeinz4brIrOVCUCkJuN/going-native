@@ -13,27 +13,8 @@
  */
 import { BloomFilter, kernelName } from "../dist/index.js";
 import { measure, fmtTput, writeFile, type Measurement } from "./harness.ts";
-import { captureEnv, printEnv } from "./env.ts";
-import { readFileSync } from "node:fs";
+import { captureEnv, printEnv, cacheBytes } from "./env.ts";
 import { join } from "node:path";
-
-/** Data/unified cache size in bytes at `level`, read from sysfs, or null. */
-function cacheBytes(level: number): number | null {
-	for (let i = 0; i < 12; i++) {
-		const base = `/sys/devices/system/cpu/cpu0/cache/index${i}`;
-		try {
-			if (Number(readFileSync(`${base}/level`, "utf8").trim()) !== level) continue;
-			if (readFileSync(`${base}/type`, "utf8").trim() === "Instruction") continue;
-			const sz = readFileSync(`${base}/size`, "utf8").trim();
-			const unit = sz.slice(-1);
-			const num = Number(sz.slice(0, -1));
-			return unit === "K" ? num * 1024 : unit === "M" ? num * 1024 * 1024 : Number(sz);
-		} catch {
-			// no such cache index; keep scanning
-		}
-	}
-	return null;
-}
 
 function nValues(): number[] {
 	const max = Number(process.env.BENCH_SWEEP_MAX ?? 16_000_000);

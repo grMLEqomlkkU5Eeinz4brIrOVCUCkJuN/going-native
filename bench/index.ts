@@ -31,7 +31,7 @@ import { pipeline } from "node:stream/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { measure, measureAsync, printRow, fmtTput, measurementsToCsv, writeFile, type Measurement } from "./harness.ts";
-import { captureEnv, printEnv, type BenchEnv } from "./env.ts";
+import { captureEnv, printEnv, cacheBytes, type BenchEnv } from "./env.ts";
 import { ciOverlap } from "./stats.ts";
 import { fpStudy, printFp, type FpResult } from "./fp.ts";
 
@@ -161,7 +161,7 @@ function byLabel(ms: Measurement[], needle: string): Measurement {
 	return m;
 }
 
-function report(decomp: Measurement[], kern: Measurement[], ing: Measurement[], fp: FpResult[], dd: { present: Measurement; absent: Measurement }): void {
+function report(decomp: Measurement[], kern: Measurement[], ing: Measurement[], fp: FpResult[], dd: { present: Measurement; absent: Measurement }, filterBytes: number, l2Bytes: number | null): void {
 	console.log("Boundary-cost decomposition (each ratio changes exactly one variable)");
 	for (const m of decomp) printRow(m);
 	const setRef = byLabel(decomp, "Set.add");
@@ -178,7 +178,22 @@ function report(decomp: Measurement[], kern: Measurement[], ing: Measurement[], 
 	console.log(`    Per-key FFI crossings make the naive native path lose to a managed Set. That is the case for the tiered API, not a "${ratio(hashM, setRef)} faster than Set" headline (different work).`);
 
 	console.log("\nKernel-path throughput (current kernel)");
+	{
+		const filterKiB = Math.round(filterBytes / 1024);
+		const l2Note = l2Bytes === null ? "" : (() => {
+			const l2KiB = Math.round(l2Bytes / 1024);
+			const diffKiB = Math.round((filterBytes - l2Bytes) / 1024);
+			const rel = diffKiB >= 0 ? `+${diffKiB} KiB over L2` : `${Math.abs(diffKiB)} KiB under L2`;
+			return `   L2 ${l2KiB} KiB (${rel})`;
+		})();
+		console.log(`  filter ${filterKiB} KiB for N=${(N / 1e6).toFixed(1)}M at 1% FP${l2Note} — add/has ratio is cache-topology dependent (bench:sweep)`);
+	}
 	for (const m of kern) printRow(m);
+	{
+		const addM = byLabel(kern, "addHashes  [SBBF");
+		const hasM = byLabel(kern, "hasHashes  [SBBF");
+		console.log(`\n  add/has ratio  ${ratio(addM, hasM)}  (>1 = adds faster; flips near the L2/L3 boundary)`);
+	}
 
 	console.log("\nIngestion paths");
 	for (const m of ing) printRow(m);
@@ -266,12 +281,14 @@ async function main(): Promise<void> {
 	const env = captureEnv();
 	console.log(`\nthothfilter benchmark (kernel=${kernelName}, N=${fmtTput(N).replace(/ ops\/s/, "")}, reps=${process.env.BENCH_REPS ?? 30})\n`);
 	printEnv(env, kernelName);
+	const filterBytes = newFilter().byteLength;
+	const l2Bytes = cacheBytes(2);
 	const decomp = decomposition();
 	const kern = kernelSensitive();
 	const ing = await ingestion();
 	const dd = dataDependence();
 	const fp = fpStudy(FP_SEEDS);
-	report(decomp, kern, ing, fp, dd);
+	report(decomp, kern, ing, fp, dd, filterBytes, l2Bytes);
 	writeResults(env, [...decomp, ...kern, ...ing, dd.present, dd.absent], fp);
 }
 
